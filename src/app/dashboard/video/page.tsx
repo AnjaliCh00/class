@@ -20,8 +20,7 @@ import type Hls from "hls.js";
 function VideoPlayerContent() {
     const searchParams = useSearchParams();
     const router = useRouter();
-    const mp4Url = searchParams.get("video") || "https://classescor-mg.s3.ap-south-1.amazonaws.com/Paul+McCartney%2C+Eric+Clapton+-+Something+(Live)+-+GeorgeHarrisonVEVO+(1080p%2C+h264).mp4";
-    const hlsUrl = searchParams.get("hls");
+    const videoUrl = searchParams.get("video") || "https://classescor-mg.s3.ap-south-1.amazonaws.com/Paul+McCartney%2C+Eric+Clapton+-+Something+(Live)+-+GeorgeHarrisonVEVO+(1080p%2C+h264).mp4";
     const title = searchParams.get("title") || "Course Video";
 
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -47,65 +46,49 @@ function VideoPlayerContent() {
         const updateTime = () => setCurrentTime(video.currentTime);
         const updateDuration = () => setDuration(video.duration);
 
-        const playHls = async (url: string) => {
-            try {
-                const HlsModule = (await import("hls.js")).default;
-                if (HlsModule.isSupported()) {
-                    hls = new HlsModule();
-                    hls.loadSource(url);
-                    hls.attachMedia(video);
-                    hls.on(HlsModule.Events.MANIFEST_PARSED, () => {
-                        // Ready to play
-                    });
-                    hls.on(HlsModule.Events.ERROR, (event, data) => {
-                        if (data.fatal) {
-                            console.warn("HLS fatal error, falling back to MP4:", data);
-                            hls?.destroy();
-                            video.src = mp4Url;
-                        }
-                    });
-                } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-                    video.src = url;
-                    // Native HLS error handling is limited, usually handled by 'error' event on video
-                } else {
-                    // HLS not supported, fallback
-                    video.src = mp4Url;
+        // HLS Support
+        const isHls = videoUrl.includes(".m3u8");
+
+        // Dynamic import to avoid SSR issues with hls.js
+        const initHls = async () => {
+            if (isHls) {
+                try {
+                    const HlsModule = (await import("hls.js")).default;
+                    if (HlsModule.isSupported()) {
+                        hls = new HlsModule();
+                        hls.loadSource(videoUrl);
+                        hls.attachMedia(video);
+                        hls.on(HlsModule.Events.MANIFEST_PARSED, () => {
+                            // Auto-play or just ready
+                        });
+                    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+                        // Native HLS support (Safari)
+                        video.src = videoUrl;
+                    }
+                } catch (error) {
+                    console.error("Error loading HLS:", error);
+                    // Fallback to src if HLS load fails (though unlikely to work for m3u8 if not supported)
+                    video.src = videoUrl;
                 }
-            } catch (error) {
-                console.error("Error initializing HLS:", error);
-                video.src = mp4Url;
+            } else {
+                // Regular MP4 or other supported formats
+                video.src = videoUrl;
             }
         };
 
-        if (hlsUrl) {
-            playHls(hlsUrl);
-        } else if (mp4Url.includes(".m3u8")) {
-            playHls(mp4Url);
-        } else {
-            video.src = mp4Url;
-        }
-
-        const handleError = () => {
-            // If video element errors out (e.g. native HLS fails), fallback to MP4 if we were trying HLS
-            if (video.src === hlsUrl || (hlsUrl && video.currentSrc === hlsUrl)) {
-                console.warn("Video element error, falling back to MP4");
-                video.src = mp4Url;
-            }
-        };
+        initHls();
 
         video.addEventListener("timeupdate", updateTime);
         video.addEventListener("loadedmetadata", updateDuration);
-        video.addEventListener("error", handleError);
 
         return () => {
             video.removeEventListener("timeupdate", updateTime);
             video.removeEventListener("loadedmetadata", updateDuration);
-            video.removeEventListener("error", handleError);
             if (hls) {
                 hls.destroy();
             }
         };
-    }, [hlsUrl, mp4Url]);
+    }, [videoUrl]);
 
     const togglePlay = () => {
         const video = videoRef.current;
