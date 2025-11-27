@@ -90,6 +90,77 @@ function VideoPlayerContent() {
         };
     }, [videoUrl]);
 
+    // Load settings from localStorage on mount
+    useEffect(() => {
+        const savedVolume = localStorage.getItem("videoVolume");
+        const savedMuted = localStorage.getItem("videoMuted");
+        const savedRate = localStorage.getItem("videoPlaybackRate");
+
+        if (savedVolume !== null) {
+            const vol = parseFloat(savedVolume);
+            setVolume(vol);
+            if (videoRef.current) videoRef.current.volume = vol;
+        }
+        if (savedMuted !== null) {
+            const muted = savedMuted === "true";
+            setIsMuted(muted);
+            if (videoRef.current) videoRef.current.muted = muted;
+        }
+        if (savedRate !== null) {
+            const rate = parseFloat(savedRate);
+            setPlaybackRate(rate);
+            if (videoRef.current) videoRef.current.playbackRate = rate;
+        }
+    }, []);
+
+    // Save settings to localStorage
+    useEffect(() => {
+        localStorage.setItem("videoVolume", volume.toString());
+        localStorage.setItem("videoMuted", isMuted.toString());
+        localStorage.setItem("videoPlaybackRate", playbackRate.toString());
+    }, [volume, isMuted, playbackRate]);
+
+    // Apply volume and mute state to video element
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video) return;
+        video.volume = volume;
+        video.muted = isMuted;
+    }, [volume, isMuted]);
+
+    // Enforce playback rate persistence
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video) return;
+
+        // Apply playback rate immediately
+        video.playbackRate = playbackRate;
+
+        // Re-apply on play/loadeddata to ensure it persists across source changes or resets
+        const handleRateEnforcement = () => {
+            if (video.playbackRate !== playbackRate) {
+                video.playbackRate = playbackRate;
+            }
+        };
+
+        video.addEventListener("play", handleRateEnforcement);
+        video.addEventListener("loadeddata", handleRateEnforcement);
+        video.addEventListener("ratechange", () => {
+            // Sync state if rate changes externally (optional but good practice)
+            if (video.playbackRate !== playbackRate) {
+                // Only update state if significantly different to avoid loops
+                if (Math.abs(video.playbackRate - playbackRate) > 0.1) {
+                    setPlaybackRate(video.playbackRate);
+                }
+            }
+        });
+
+        return () => {
+            video.removeEventListener("play", handleRateEnforcement);
+            video.removeEventListener("loadeddata", handleRateEnforcement);
+        };
+    }, [playbackRate]);
+
     const togglePlay = () => {
         const video = videoRef.current;
         if (!video) return;
@@ -175,13 +246,38 @@ function VideoPlayerContent() {
             clearTimeout(controlsTimeoutRef.current);
         }
         controlsTimeoutRef.current = setTimeout(() => {
-            if (isPlaying) setShowControls(false);
+            // Don't hide controls if settings menu is open
+            if (isPlaying && !showSettings) setShowControls(false);
         }, 3000) as unknown as number;
     };
 
     const handleBack = () => {
         router.back();
     };
+
+    // Keyboard shortcuts
+    useEffect(() => {
+        const handleKeyDown = (e: KeyboardEvent) => {
+            // Prevent shortcuts if user is typing in an input field
+            if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+                return;
+            }
+
+            switch (e.key.toLowerCase()) {
+                case 'f':
+                    e.preventDefault();
+                    toggleFullscreen();
+                    break;
+                case ' ':
+                    e.preventDefault();
+                    togglePlay();
+                    break;
+            }
+        };
+
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [isPlaying, isFullscreen]); // Dependencies for togglePlay and toggleFullscreen
 
     return (
         <div className="min-h-screen bg-black flex items-center justify-center">
@@ -211,7 +307,7 @@ function VideoPlayerContent() {
                     ref={containerRef}
                     className="relative flex-1 bg-black rounded-lg overflow-hidden"
                     onMouseMove={handleMouseMove}
-                    onMouseLeave={() => isPlaying && setShowControls(false)}
+                    onMouseLeave={() => isPlaying && !showSettings && setShowControls(false)}
                 >
                     <video
                         ref={videoRef}
@@ -220,7 +316,7 @@ function VideoPlayerContent() {
 
                     {/* Controls Overlay */}
                     <div
-                        className={`absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent p-4 transition-opacity duration-300 ${showControls ? "opacity-100" : "opacity-0"}`}
+                        className={`absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent p-4 transition-opacity duration-300 ${showControls || showSettings ? "opacity-100" : "opacity-0"}`}
                     >
                         {/* Progress Bar */}
                         <input
@@ -340,19 +436,21 @@ function VideoPlayerContent() {
                     </div>
 
                     {/* Center Play Button (when paused) */}
-                    {!isPlaying && (
-                        <div className="absolute inset-0 flex items-center justify-center">
-                            <button
-                                onClick={togglePlay}
-                                className="p-6 bg-blue-600 rounded-full text-white hover:bg-blue-700 transition-all transform hover:scale-110 cursor-pointer"
-                            >
-                                <Play size={48} fill="white" />
-                            </button>
-                        </div>
-                    )}
-                </div>
-            </div>
-        </div>
+                    {
+                        !isPlaying && (
+                            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                                <button
+                                    onClick={togglePlay}
+                                    className="p-6 bg-blue-600 rounded-full text-white hover:bg-blue-700 transition-all transform hover:scale-110 cursor-pointer pointer-events-auto"
+                                >
+                                    <Play size={48} fill="white" />
+                                </button>
+                            </div>
+                        )
+                    }
+                </div >
+            </div >
+        </div >
     );
 }
 
